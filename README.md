@@ -333,3 +333,9 @@ SHAs; the final submission PR is required to close that process gap before merge
 
 Licensed under the [MIT License](LICENSE). See the official
 [hackathon rules](https://www.wemakedevs.org/hackathons/trueforge/rules).
+
+---
+
+## Repère de portefeuille
+
+Ce dépôt conserve un démonstrateur de concours. Le projet principal ArcadeOps est dans [Damso74/ArcadeOps](https://github.com/Damso74/ArcadeOps) (dépôt privé).
