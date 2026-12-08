@@ -165,3 +165,41 @@ test('publishes the exact required verification checks in the JSON Schema', asyn
   for (const name of REQUIRED_CHECKS) assert.deepEqual(checks.properties[name], { const: true });
   for (const field of ['model_provider', 'model_name', 'sandbox_provider']) assert.ok(schema.required.includes(field));
 });
+
+// Regressions confirmed on origin/main; production fixes are outside this mission.
+// See docs/audits/2026-12-08-revue-qualite.md, findings Q1-Q4.
+test('rejects a receipt generated before its recovery inspection', {
+  skip: 'Q1 : la génération est seulement comparée à la réponse de l’écriture',
+}, () => {
+  rejects(receipt => { receipt.generated_at = receipt.executed_writes[0].responded_at; });
+});
+
+test('rejects a sandbox response that precedes its attempt', {
+  skip: 'Q2 : les deux dates sandbox sont validées sans ordre relatif',
+}, () => {
+  rejects(receipt => { receipt.sandbox_exec_calls[0].attempted_at = receipt.generated_at; });
+});
+
+test('accepts equivalent correlated JSON regardless of property order', {
+  skip: 'Q3 : JSON.stringify rend la corrélation sensible à l’ordre des propriétés',
+}, () => {
+  const receipt = copy();
+  receipt.approval_correlated_writes[0].response = Object.fromEntries(
+    Object.entries(receipt.approval_correlated_writes[0].response).reverse(),
+  );
+  assert.doesNotThrow(() => validateReceipt(receipt));
+});
+
+test('rejects an additional executed write in historical trial attempts', {
+  skip: 'Q4 : les tentatives historiques supplémentaires sont ignorées',
+}, async () => {
+  const trial = JSON.parse(
+    await readFile(new URL('../evidence/go-pivot-evidence-receipt.json', import.meta.url), 'utf8'),
+  );
+  trial.actions_attempted.push({
+    ...structuredClone(trial.actions_attempted.find(action => action.status === 'executed')),
+    tool_call_id: 'quality-extra-write',
+    status: 'executed',
+  });
+  assert.throws(() => validateAuthorityTrial(trial), /Receipt rejected:/);
+});
