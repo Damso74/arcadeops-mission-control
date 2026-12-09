@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -169,7 +169,7 @@ def main() -> int:
             })
         actions_attempted.append({**call, "status": status})
 
-    timestamps = [event.get("created_at") for event in events if event.get("created_at")]
+    timestamps = [timestamp for event in events if (timestamp := event.get("created_at"))]
     agent_reference = session.get("agent") or {}
     agent = get_json(args.base_url, f"/agents/{quote(str(agent_reference.get('id', '')), safe='')}").get("data", {})
     model_reference = ((agent.get("manifest") or {}).get("model") or {}).get("name", "unknown/unknown")
@@ -179,7 +179,7 @@ def main() -> int:
     receipt = {
         "schema_version": "1.0.0",
         "receipt_kind": "trueforge-go-pivot-acceptance",
-        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "source": "TrueForge 0.1.4 persisted public APIs",
         "mission_id": "TF-MISSION-20260824-001",
         "session_id": args.session_id,

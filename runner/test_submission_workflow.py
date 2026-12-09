@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from typing import Any
 from unittest.mock import patch
 
 from configure_governed_pivot import mcp_manifest
@@ -16,8 +17,8 @@ from export_submission_receipt import (
     is_degraded_precondition,
     is_recovered_postcondition,
     observed_mission_id,
-    response_payload,
     resolve_approval_call,
+    response_payload,
     sandbox_command_evidence,
     strict_python_bridge_tools,
     summarize_thread_event,
@@ -163,7 +164,7 @@ class SubmissionWorkflowTests(unittest.TestCase):
 
     def test_mission_is_derived_from_calls_and_responses(self) -> None:
         calls = [{"server": "governed-operations", "tool_call_id": "c1", "mission_id": "mission-1"}]
-        responses = {"c1": {"payload": {"mission_id": "mission-1"}}}
+        responses: dict[str | None, dict[str, Any]] = {"c1": {"payload": {"mission_id": "mission-1"}}}
         self.assertEqual(observed_mission_id(calls, responses), "mission-1")
         with self.assertRaisesRegex(RuntimeError, "exactly one"):
             observed_mission_id([], {})
@@ -200,6 +201,7 @@ class SubmissionWorkflowTests(unittest.TestCase):
             observed,
         )
 
+        assert resolved is not None
         self.assertEqual(resolved["tool"], "execute_rollback")
         self.assertEqual(resolved["server"], "governed-operations")
         self.assertEqual(resolved["mission_id"], "mission-1")
@@ -246,7 +248,7 @@ class SubmissionWorkflowTests(unittest.TestCase):
         self.assertEqual(response_payload(event), {"error": "AUTHORITY_DENIED: scope"})
 
     def test_recovered_postcondition_requires_target_version_and_healthy_threshold(self) -> None:
-        recovered = {
+        recovered: dict[str, Any] = {
             "incident": {"id": "INC-2026-042", "status": "resolved"},
             "service": {
                 "id": "checkout-api",
@@ -256,7 +258,7 @@ class SubmissionWorkflowTests(unittest.TestCase):
                 "healthy_threshold_percent": 2.0,
             },
         }
-        degraded = {
+        degraded: dict[str, Any] = {
             **recovered,
             "service": {**recovered["service"], "error_rate_percent": 18.4},
         }
@@ -265,7 +267,7 @@ class SubmissionWorkflowTests(unittest.TestCase):
         self.assertFalse(is_recovered_postcondition(degraded))
 
     def test_degraded_precondition_requires_open_incident_and_threshold_breach(self) -> None:
-        degraded = {
+        degraded: dict[str, Any] = {
             "incident": {"id": "INC-2026-042", "status": "open"},
             "service": {
                 "id": "checkout-api",

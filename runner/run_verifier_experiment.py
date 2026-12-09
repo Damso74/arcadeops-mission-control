@@ -6,14 +6,13 @@ import argparse
 import json
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from configure_governed_pivot import request_json
 from configure_verifier_experiment import AGENT_NAME
-
 
 TERMINAL_STATUSES = {"done", "error", "cancelled"}
 
@@ -150,7 +149,7 @@ def main() -> int:
     receipt = {
         "schema_version": "1.0.0",
         "receipt_kind": "trueforge-dynamic-verifier-experiment",
-        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "session_id": session["id"],
         "turn_id": turn["id"],
         "agent_name": AGENT_NAME,

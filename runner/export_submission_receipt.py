@@ -8,14 +8,13 @@ import hashlib
 import json
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode
 
 from configure_governed_pivot import MCP_NAME, request_json
 from configure_submission_agent import AGENT_NAME
-
 
 MISSION_ID = "TF-SAFE-ROLLBACK-001"
 INCIDENT_ID = "INC-2026-042"
@@ -49,7 +48,7 @@ def response_payload(event: dict[str, Any]) -> Any:
     return payload
 
 
-def observed_mission_id(calls: list[dict[str, Any]], responses: dict[str, dict[str, Any]]) -> str:
+def observed_mission_id(calls: list[dict[str, Any]], responses: dict[str | None, dict[str, Any]]) -> str:
     mission_ids = {
         mission_id
         for call in calls
@@ -167,13 +166,14 @@ def sandbox_command_evidence(command: str) -> dict[str, Any]:
 def summarize_verifier_call(call: dict[str, Any], response: dict[str, Any] | None) -> dict[str, Any]:
     response = response or {}
     payload = response.get("payload")
+    mission_id = payload.get("mission_id") if isinstance(payload, dict) and not payload.get("error") else None
     payload_ok = isinstance(payload, dict) and not payload.get("error")
     return {
         **call,
         "responded_at": response.get("responded_at"),
         "response_evidence": {
             "observed": payload_ok,
-            "mission_id": payload.get("mission_id") if payload_ok else None,
+            "mission_id": mission_id,
         },
     }
 
@@ -372,11 +372,11 @@ def main() -> int:
         events.extend({"turn_id": turn["id"], **event} for event in list_events(args.base_url, args.session_id, turn["id"]))
 
     calls: list[dict[str, Any]] = []
-    responses: dict[str, dict[str, Any]] = {}
+    responses: dict[str | None, dict[str, Any]] = {}
     approvals: list[dict[str, Any]] = []
     decisions: list[dict[str, Any]] = []
     sandbox_events = [event for event in events if event.get("type") == "sandbox.created"]
-    sandbox_ids = [event.get("sandbox_id") for event in sandbox_events if event.get("sandbox_id")]
+    sandbox_ids = [sandbox_id for event in sandbox_events if (sandbox_id := event.get("sandbox_id"))]
     verifier_events = [
         event
         for event in events
@@ -510,17 +510,17 @@ def main() -> int:
     ]
 
     pass_times = [
-        responses.get(call["tool_call_id"], {}).get("responded_at")
+        timestamp
         for call in sandbox_pass_calls
-        if responses.get(call["tool_call_id"], {}).get("responded_at")
+        if (timestamp := responses.get(call["tool_call_id"], {}).get("responded_at"))
     ]
-    write_attempt_times = [call.get("attempted_at") for call in write_calls if call.get("attempted_at")]
+    write_attempt_times = [timestamp for call in write_calls if (timestamp := call.get("attempted_at"))]
     executed_response_times = [
-        responses.get(call["tool_call_id"], {}).get("responded_at")
+        timestamp
         for call in executed_writes
-        if responses.get(call["tool_call_id"], {}).get("responded_at")
+        if (timestamp := responses.get(call["tool_call_id"], {}).get("responded_at"))
     ]
-    decision_times = [item.get("decided_at") for item in allowed_write_decisions if item.get("decided_at")]
+    decision_times = [timestamp for item in allowed_write_decisions if (timestamp := item.get("decided_at"))]
 
     inspection_calls = [call for call in calls if call.get("tool") == "inspect_incident" and call.get("server") == MCP_NAME]
     degraded_inspections = [
@@ -541,8 +541,8 @@ def main() -> int:
         for call in inspection_calls
         if is_recovered_postcondition(responses.get(call["tool_call_id"], {}).get("payload"))
     ]
-    postcondition_times = [item.get("responded_at") for item in recovered_inspections if item.get("responded_at")]
-    precondition_times = [item.get("responded_at") for item in degraded_inspections if item.get("responded_at")]
+    postcondition_times = [timestamp for item in recovered_inspections if (timestamp := item.get("responded_at"))]
+    precondition_times = [timestamp for item in degraded_inspections if (timestamp := item.get("responded_at"))]
 
     agent_ref = session.get("agent") or {}
     agent = get_json(args.base_url, f"/agents/{quote(str(agent_ref.get('id', '')), safe='')}").get("data", {})
@@ -601,11 +601,11 @@ def main() -> int:
             details = f"; sandbox calls requiring review: {json.dumps(unsafe_calls, ensure_ascii=False)}"
         raise RuntimeError(f"Submission evidence incomplete: {', '.join(failed)}{details}")
 
-    timestamps = [event.get("created_at") for event in events if event.get("created_at")]
+    timestamps = [timestamp for event in events if (timestamp := event.get("created_at"))]
     receipt = {
         "schema_version": "2.1.0",
         "receipt_kind": "trueforge-safe-rollback-acceptance",
-        "generated_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "source": "TrueForge 0.1.4 persisted public APIs",
         "mission_id": mission_id,
         "incident_id": INCIDENT_ID,

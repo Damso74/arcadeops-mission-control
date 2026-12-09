@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from typing import Any
 
 from configure_governed_pivot import MCP_NAME, agent_manifest, request_json
-
 
 AGENT_NAME = "arcadeops-mission-control-v2"
 
 
-def submission_manifest(model_name: str) -> dict:
+def submission_manifest(model_name: str) -> dict[str, Any]:
     manifest = agent_manifest(model_name)
     manifest["instructions"] = (
         "You are ArcadeOps Mission Control for a fictional local incident-response lab. Never invent tool, sandbox, "
