@@ -55,10 +55,11 @@ class GoReceiptExportTests(unittest.TestCase):
         ]
         for index, event in enumerate(self.events):
             event["created_at"] = f"2026-12-09T04:00:0{index}Z"
-        self.get_json = self.enterContext(patch.object(go, "get_json", side_effect=[
+        self.api_responses = [
             {"data": {"id": "session/é", "agent": {"id": "agent/é"}}},
             {"data": self.turns}, {"data": self.agent},
-        ]))
+        ]
+        self.get_json = self.enterContext(patch.object(go, "get_json", side_effect=self.api_responses))
         self.list_events = self.enterContext(patch.object(go, "list_turn_events", return_value=self.events))
 
     def test_complete_evidence_exports_sanitized_actions_and_observed_times(self) -> None:
@@ -95,12 +96,25 @@ class GoReceiptExportTests(unittest.TestCase):
         self.mkdir.assert_not_called()
         self.write.assert_not_called()
 
-    @unittest.skip("Q5 : identité GO incomplète acceptée ; correction fonctionnelle hors mission")
     def test_q5_incomplete_model_identity_must_not_export_a_passing_receipt(self) -> None:
-        self.agent["manifest"]["model"]["name"] = "fixture-provider"
-        with self.assertRaisesRegex(RuntimeError, "model_identity_resolved"):
-            go.main()
+        for name in (
+            "fixture-provider", "/model", "provider/", "  /model", "provider/  ",
+            "unknown/model", "provider/unknown", " Unknown /model", None, 42,
+        ):
+            with self.subTest(name=name):
+                self.agent["manifest"]["model"]["name"] = name
+                self.get_json.side_effect = self.api_responses
+                with self.assertRaisesRegex(RuntimeError, "model_identity_resolved"):
+                    go.main()
+        self.mkdir.assert_not_called()
         self.write.assert_not_called()
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_model_identity_preserves_nested_model_path(self) -> None:
+        self.agent["manifest"]["model"]["name"] = "fixture/family/model"
+        self.assertEqual(go.main(), 0)
+        receipt = json.loads(self.write.call_args.args[0])
+        self.assertEqual((receipt["model_provider"], receipt["model_name"]), ("fixture", "family/model"))
 
 
 if __name__ == "__main__":
