@@ -11,6 +11,9 @@ import {
 const sourceReceipt = JSON.parse(
   await readFile(new URL('../evidence/submission-evidence-receipt.json', import.meta.url), 'utf8'),
 );
+const sourceTrial = JSON.parse(
+  await readFile(new URL('../evidence/go-pivot-evidence-receipt.json', import.meta.url), 'utf8'),
+);
 const copy = () => structuredClone(sourceReceipt);
 const expectedVerifierRespondedAt = new Date(Math.max(
   ...sourceReceipt.verifier_tool_calls.map(item => Date.parse(item.responded_at)),
@@ -120,10 +123,8 @@ test('returns a fail-closed report for malformed records', () => {
   });
 });
 
-test('validates the persisted Deny, Allow, and contract-refusal trial', async () => {
-  const trial = JSON.parse(
-    await readFile(new URL('../evidence/go-pivot-evidence-receipt.json', import.meta.url), 'utf8'),
-  );
+test('validates the persisted Deny, Allow, and contract-refusal trial', () => {
+  const trial = structuredClone(sourceTrial);
   const evidence = validateAuthorityTrial(trial);
   assert.equal(evidence.deny.decision, 'deny');
   assert.equal(evidence.allow.decision, 'allow');
@@ -166,40 +167,84 @@ test('publishes the exact required verification checks in the JSON Schema', asyn
   for (const field of ['model_provider', 'model_name', 'sandbox_provider']) assert.ok(schema.required.includes(field));
 });
 
-// Regressions confirmed on origin/main; production fixes are outside this mission.
-// See docs/audits/2026-12-08-revue-qualite.md, findings Q1-Q4.
-test('rejects a receipt generated before its recovery inspection', {
-  skip: 'Q1 : la génération est seulement comparée à la réponse de l’écriture',
-}, () => {
-  rejects(receipt => { receipt.generated_at = receipt.executed_writes[0].responded_at; });
-});
-
-test('rejects a sandbox response that precedes its attempt', {
-  skip: 'Q2 : les deux dates sandbox sont validées sans ordre relatif',
-}, () => {
-  rejects(receipt => { receipt.sandbox_exec_calls[0].attempted_at = receipt.generated_at; });
-});
-
-test('accepts equivalent correlated JSON regardless of property order', {
-  skip: 'Q3 : JSON.stringify rend la corrélation sensible à l’ordre des propriétés',
-}, () => {
+test('rejects a receipt generated before any recovery inspection, regardless of array order', () => {
+  rejects(receipt => { receipt.generated_at = receipt.executed_writes[0].responded_at; }, /predates.*postcondition/);
   const receipt = copy();
-  receipt.approval_correlated_writes[0].response = Object.fromEntries(
-    Object.entries(receipt.approval_correlated_writes[0].response).reverse(),
-  );
+  const inspection = receipt.postcondition_inspections[0];
+  receipt.generated_at = inspection.responded_at;
   assert.doesNotThrow(() => validateReceipt(receipt));
+  receipt.postcondition_inspections.unshift({
+    ...inspection,
+    tool_call_id: 'later-inspection',
+    responded_at: new Date(Date.parse(receipt.generated_at) + 1).toISOString(),
+  });
+  assert.equal(validateReceiptReport(receipt).code, 'EVENT_ORDER_INVALID');
 });
 
-test('rejects an additional executed write in historical trial attempts', {
-  skip: 'Q4 : les tentatives historiques supplémentaires sont ignorées',
-}, async () => {
-  const trial = JSON.parse(
-    await readFile(new URL('../evidence/go-pivot-evidence-receipt.json', import.meta.url), 'utf8'),
-  );
-  trial.actions_attempted.push({
-    ...structuredClone(trial.actions_attempted.find(action => action.status === 'executed')),
-    tool_call_id: 'quality-extra-write',
-    status: 'executed',
-  });
-  assert.throws(() => validateAuthorityTrial(trial), /Receipt rejected:/);
+test('checks attempt, response and generation times for every sandbox call', () => {
+  rejects(receipt => { receipt.sandbox_exec_calls[0].attempted_at = receipt.generated_at; }, /predates.*attempt/);
+  const receipt = copy();
+  const extra = {
+    ...receipt.sandbox_exec_calls[0],
+    tool_call_id: 'other-sandbox-call',
+    validation_pass_observed: false,
+  };
+  receipt.sandbox_exec_calls.push(extra);
+  extra.attempted_at = extra.responded_at;
+  assert.doesNotThrow(() => validateReceipt(receipt));
+  extra.attempted_at = receipt.generated_at;
+  assert.equal(validateReceiptReport(receipt).code, 'EVENT_ORDER_INVALID');
+  extra.responded_at = new Date(Date.parse(receipt.generated_at) + 1).toISOString();
+  assert.equal(validateReceiptReport(receipt).code, 'EVENT_ORDER_INVALID');
+});
+
+test('accepts equivalent correlated JSON regardless of nested property order', () => {
+  const receipt = copy();
+  const correlated = receipt.approval_correlated_writes[0];
+  const reverseFields = object => Object.fromEntries(Object.entries(object).reverse());
+  correlated.response = reverseFields(correlated.response);
+  correlated.response.before = reverseFields(correlated.response.before);
+  assert.doesNotThrow(() => validateReceipt(receipt));
+  correlated.response.before.error_rate_percent = String(correlated.response.before.error_rate_percent);
+  assert.equal(validateReceiptReport(receipt).code, 'APPROVAL_CORRELATION_BROKEN');
+});
+
+test('keeps array order, object keys and null significant in correlated JSON', () => {
+  const receipt = copy();
+  const correlated = receipt.approval_correlated_writes[0].response;
+  const executed = receipt.executed_writes[0].response;
+  executed.details = [{ step: 1, note: null }, 2];
+  correlated.details = [{ note: null, step: 1 }, 2];
+  assert.doesNotThrow(() => validateReceipt(receipt));
+  for (const value of [[2, { step: 1, note: null }], [{ step: 1 }, 2], { 0: executed.details[0], 1: 2 }, null]) {
+    correlated.details = value;
+    assert.equal(validateReceiptReport(receipt).code, 'APPROVAL_CORRELATION_BROKEN');
+  }
+  delete correlated.details;
+  assert.equal(validateReceiptReport(receipt).code, 'APPROVAL_CORRELATION_BROKEN');
+});
+
+test('rejects additional executed writes and ambiguous historical attempt identities', () => {
+  const trial = structuredClone(sourceTrial);
+  const executed = trial.actions_attempted.find(action => action.status === 'executed');
+  trial.actions_attempted.push({ ...executed, tool_call_id: 'quality-extra-write' });
+  assert.throws(() => validateAuthorityTrial(trial), { code: 'WRITE_BUDGET_INVALID' });
+  trial.actions_attempted.at(-1).status = 'completed';
+  trial.actions_attempted.at(-1).tool_call_id = executed.tool_call_id;
+  assert.throws(() => validateAuthorityTrial(trial), /unique.*identities/);
+});
+
+test('requires the historical write budget and model identity to be substantiated', () => {
+  for (const field of ['model_provider', 'model_name']) {
+    for (const value of [null, ' ', 'unknown', ' Unknown ']) {
+      const trial = structuredClone(sourceTrial);
+      trial[field] = value;
+      assert.throws(() => validateAuthorityTrial(trial), /model identity/);
+    }
+  }
+  for (const field of ['authorized_write_executed_once', 'model_identity_resolved']) {
+    const trial = structuredClone(sourceTrial);
+    delete trial.verification_results[field];
+    assert.throws(() => validateAuthorityTrial(trial), /verification results/);
+  }
 });
