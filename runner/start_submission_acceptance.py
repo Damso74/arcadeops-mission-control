@@ -16,7 +16,6 @@ from urllib.parse import quote
 from configure_governed_pivot import request_json
 from configure_submission_agent import AGENT_NAME
 
-
 TERMINAL_STATUSES = {"done", "error", "cancelled"}
 
 

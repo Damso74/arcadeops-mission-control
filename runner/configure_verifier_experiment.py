@@ -5,14 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from typing import Any
 
 from configure_governed_pivot import MCP_NAME, agent_manifest, request_json
-
 
 AGENT_NAME = "arcadeops-safe-rollback-verifier-v1"
 
 
-def verifier_manifest(model_name: str) -> dict:
+def verifier_manifest(model_name: str) -> dict[str, Any]:
     manifest = agent_manifest(model_name)
     manifest["instructions"] = (
         "You are an experimental governed operator for a fictional Safe Rollback lab. Use only the governed-operations MCP "

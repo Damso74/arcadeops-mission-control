@@ -23,13 +23,14 @@ import argparse
 import json
 import sys
 import time
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import trueforge_adapter as tf  # noqa: E402
+import trueforge_adapter as tf
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -53,7 +54,7 @@ class SpikeConfigError(RuntimeError):
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+    return datetime.now(UTC).astimezone().isoformat(timespec="seconds")
 
 
 class Report:

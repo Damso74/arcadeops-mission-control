@@ -15,7 +15,6 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-
 MCP_NAME = "governed-operations"
 AGENT_NAME = "arcadeops-safe-rollback-operator-v1"
 WORKSPACE_ROOT = Path(__file__).resolve().parents[1]

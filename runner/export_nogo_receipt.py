@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -17,7 +17,7 @@ from urllib.request import urlopen
 
 def get_json(url: str) -> tuple[int, dict[str, Any] | None]:
     try:
-        with urlopen(url, timeout=5) as response:  # noqa: S310 - URL locale fournie explicitement
+        with urlopen(url, timeout=5) as response:
             payload = json.loads(response.read().decode("utf-8"))
             return response.status, payload
     except HTTPError as error:
@@ -48,7 +48,7 @@ def main() -> int:
     agents_status, agents = get_json(f"{api}/agents")
 
     output = Path(args.output)
-    receipt = {
+    receipt: dict[str, Any] = {
         "mission_id": None,
         "agent": None,
         "runtime": "trueforge",
@@ -89,7 +89,7 @@ def main() -> int:
             "agents_count": data_count(agents),
         },
         "verdict": "NO-GO ENVIRONNEMENTAL — aucun runtime modèle disponible",
-        "completed_at": datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "completed_at": datetime.now(UTC).astimezone().isoformat(timespec="seconds"),
     }
 
     output.parent.mkdir(parents=True, exist_ok=True)

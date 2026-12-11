@@ -7,7 +7,6 @@ import unittest
 from html.parser import HTMLParser
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 RECEIPT_DERIVED_IDS = (
@@ -123,6 +122,7 @@ class EvidenceConsoleTests(unittest.TestCase):
         def token(name: str) -> str:
             match = re.search(rf"--{name}:\s*(#[0-9a-fA-F]{{6}})", css)
             self.assertIsNotNone(match, f"missing CSS token --{name}")
+            assert match is not None
             return match.group(1)
 
         def luminance(color: str) -> float:
