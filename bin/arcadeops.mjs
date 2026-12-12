@@ -66,14 +66,15 @@ if (command !== 'verify' || !input || options.some(option => option !== '--json'
 
     if (!result.valid) process.exitCode = 1;
   } catch (error) {
+    const code = error instanceof ReceiptValidationError ? error.code : 'RECEIPT_UNREADABLE';
     const message = error instanceof ReceiptValidationError
       ? error.message
       : `Unable to verify receipt: ${error.message}`;
     if (options.includes('--json')) {
-      console.log(JSON.stringify({ valid: false, code: 'RECEIPT_UNREADABLE', message }, null, 2));
+      console.log(JSON.stringify({ valid: false, code, message }, null, 2));
     } else {
       console.error('ARCADEOPS RECEIPT REJECTED');
-      console.error(message);
+      console.error(`${code}: ${message}`);
     }
     process.exitCode = 1;
   }

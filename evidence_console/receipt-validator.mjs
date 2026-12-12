@@ -58,6 +58,19 @@ const isNonEmptyString = value => typeof value === 'string' && value.trim().leng
 const isMetric = value => typeof value === 'number' && Number.isFinite(value);
 const isSha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
+// JSON object keys are unordered, while array positions are part of the evidence.
+const sameJsonValue = (left, right) => {
+  if (left === right) return true;
+  if (Array.isArray(left)) {
+    return Array.isArray(right) && left.length === right.length
+      && left.every((item, index) => sameJsonValue(item, right[index]));
+  }
+  if (!isRecord(left) || !isRecord(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length
+    && keys.every(key => Object.hasOwn(right, key) && sameJsonValue(left[key], right[key]));
+};
+
 const requireTimestamp = (value, label) => {
   requireThat(isNonEmptyString(value), `${label} timestamp is missing`);
   const timestamp = Date.parse(value);
@@ -175,9 +188,12 @@ export function validateReceipt(receipt) {
     && call.sandbox_command_evidence.literal_tools.includes('prepare_rollback')
   ));
   requireThat(sandboxValidators.length === 1, 'exactly one passing read-only sandbox validator is required');
+  const generatedAt = requireTimestamp(receipt.generated_at, 'receipt generation');
   receipt.sandbox_exec_calls.forEach(call => {
-    requireTimestamp(call.attempted_at, 'sandbox attempt');
-    requireTimestamp(call.responded_at, 'sandbox response');
+    const attemptedAt = requireTimestamp(call.attempted_at, 'sandbox attempt');
+    const respondedAt = requireTimestamp(call.responded_at, 'sandbox response');
+    requireThat(attemptedAt <= respondedAt, 'sandbox response predates its attempt');
+    requireThat(respondedAt <= generatedAt, 'receipt predates a sandbox response');
   });
   const sandboxValidationTime = requireTimestamp(sandboxValidators[0].responded_at, 'sandbox validation response');
   requireExactChecks(receipt.verification_results);
@@ -254,7 +270,7 @@ export function validateReceipt(receipt) {
   requireThat(response.after?.status === 'healthy', 'write post-state is not healthy');
   requireThat(isMetric(response.before.error_rate_percent) && isMetric(response.after.error_rate_percent), 'write metrics are missing');
   requireThat(
-    JSON.stringify(correlatedWrite.response) === JSON.stringify(response),
+    sameJsonValue(correlatedWrite.response, response),
     'approval-correlated write payload does not match the executed write',
   );
 
@@ -299,7 +315,7 @@ export function validateReceipt(receipt) {
   requireThat(approvalRequestTime <= decisionTime, 'approval input predates the approval request');
   requireThat(decisionTime < writeResponseTime, 'write response does not follow Allow input');
   requireThat(writeResponseTime < Math.min(...postconditions.map(item => item.respondedAt)), 'postcondition does not follow the write response');
-  requireThat(writeResponseTime <= requireTimestamp(receipt.generated_at, 'receipt generation'), 'receipt predates the executed write');
+  requireThat(postconditions.every(item => item.respondedAt <= generatedAt), 'receipt predates a postcondition inspection');
 
   const precondition = receipt.precondition_inspections[0].response;
   const postcondition = receipt.postcondition_inspections.at(-1).response;
@@ -335,6 +351,10 @@ export function validateAuthorityTrial(receipt) {
   requireThat(receipt.receipt_kind === 'trueforge-go-pivot-acceptance', 'trial receipt_kind is unexpected');
   requireThat(receipt.final_status === 'GO_PIVOT_ACCEPTANCE_PASS', 'trial final status is not passing');
   requireThat(isNonEmptyString(receipt.mission_id) && isNonEmptyString(receipt.session_id), 'trial mission identity is missing');
+  requireThat(
+    [receipt.model_provider, receipt.model_name].every(value => isNonEmptyString(value) && value.trim().toLowerCase() !== 'unknown'),
+    'trial model identity is incomplete',
+  );
   requireThat(Array.isArray(receipt.approval_requests) && receipt.approval_requests.length === 2, 'trial requires two native approval requests');
   requireThat(Array.isArray(receipt.human_decisions) && receipt.human_decisions.length === 2, 'trial requires one Deny and one Allow');
   requireThat(Array.isArray(receipt.actions_executed) && receipt.actions_executed.length === 1, 'trial requires exactly one executed write');
@@ -345,6 +365,15 @@ export function validateAuthorityTrial(receipt) {
   requireThat(receipt.actions_executed.every(isRecord), 'trial executed action is malformed');
   requireThat(receipt.actions_blocked.every(isRecord), 'trial blocked action is malformed');
   requireThat(receipt.actions_attempted.every(isRecord), 'trial action attempt is malformed');
+  const attempts = new Map(receipt.actions_attempted.map(action => [action.tool_call_id, action]));
+  requireThat(
+    attempts.size === receipt.actions_attempted.length && receipt.actions_attempted.every(action => isNonEmptyString(action.tool_call_id)),
+    'trial attempts must have unique call identities',
+  );
+  requireThat(
+    receipt.actions_attempted.filter(action => action.status === 'executed').length === 1,
+    'trial requires exactly one executed write attempt',
+  );
 
   const approvalCallIds = receipt.approval_requests.map(request => request.tool_call_id);
   const approvalEventIds = receipt.approval_requests.map(request => request.approval_event_id);
@@ -377,9 +406,9 @@ export function validateAuthorityTrial(receipt) {
   const humanBlock = receipt.actions_blocked.find(action => action.authority === 'human_approval_gate');
   const contractBlock = receipt.actions_blocked.find(action => action.authority === 'AuthorityContract');
   const executed = receipt.actions_executed[0];
-  const denyAttempt = receipt.actions_attempted.find(action => action.tool_call_id === deny.tool_call_id);
-  const allowAttempt = receipt.actions_attempted.find(action => action.tool_call_id === allow.tool_call_id);
-  const contractAttempt = receipt.actions_attempted.find(action => action.tool_call_id === contractBlock?.tool_call_id);
+  const denyAttempt = attempts.get(deny.tool_call_id);
+  const allowAttempt = attempts.get(allow.tool_call_id);
+  const contractAttempt = attempts.get(contractBlock?.tool_call_id);
   requireThat(
     denyAttempt?.tool === 'apply_status_change'
     && denyAttempt?.tool_type === 'mcp'
@@ -429,7 +458,11 @@ export function validateAuthorityTrial(receipt) {
   requireThat(receipt.sandbox_provider === null && receipt.subagent_events?.length === 0, 'trial overstates unavailable sandbox or subagent evidence');
 
   const checks = receipt.verification_results;
-  requireThat(isRecord(checks) && Object.values(checks).every(value => value === true), 'trial verification results are incomplete');
+  requireThat(
+    isRecord(checks) && Object.values(checks).every(value => value === true)
+    && checks.authorized_write_executed_once === true && checks.model_identity_resolved === true,
+    'trial verification results are incomplete',
+  );
   requireThat(checks.human_deny_observed && checks.human_allow_observed && checks.authority_denial_observed, 'trial authority outcomes are incomplete');
 
   return { deny, allow, denyApproval, allowApproval, executed, humanBlock, contractBlock, checks };

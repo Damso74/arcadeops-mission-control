@@ -149,3 +149,18 @@ test('CLI refuses a historical trial whose Deny changed state', async () => {
     assert.match(report.message, /Receipt rejected:.*no-write result/);
   });
 });
+
+test('CLI reports an extra historical execution as a write budget violation', async () => {
+  const trial = JSON.parse(await readFile(trialSource, 'utf8'));
+  const executed = trial.actions_attempted.find(action => action.status === 'executed');
+  trial.actions_attempted.push({ ...executed, tool_call_id: 'extra-write' });
+  await withTemporaryInput(JSON.stringify(trial), async input => {
+    const result = await runCli(['verify', input, '--json']);
+    assert.equal(result.code, 1);
+    assert.equal(JSON.parse(result.stdout).code, 'WRITE_BUDGET_INVALID');
+    const text = await runCli(['verify', input]);
+    assert.equal(text.code, 1);
+    assert.equal(text.stdout, '');
+    assert.match(text.stderr, /WRITE_BUDGET_INVALID/);
+  });
+});

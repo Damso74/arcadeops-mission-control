@@ -172,8 +172,10 @@ def main() -> int:
     timestamps = [timestamp for event in events if (timestamp := event.get("created_at"))]
     agent_reference = session.get("agent") or {}
     agent = get_json(args.base_url, f"/agents/{quote(str(agent_reference.get('id', '')), safe='')}").get("data", {})
-    model_reference = ((agent.get("manifest") or {}).get("model") or {}).get("name", "unknown/unknown")
-    provider, _, model_name = model_reference.partition("/")
+    manifest = agent.get("manifest")
+    model = manifest.get("model") if isinstance(manifest, dict) else None
+    reference = model.get("name") if isinstance(model, dict) else None
+    provider, _, model_name = (reference if isinstance(reference, str) else "").partition("/")
     all_turns_done = bool(turns) and all((turn.get("state") or {}).get("status") == "done" for turn in turns)
 
     receipt = {
@@ -204,7 +206,9 @@ def main() -> int:
             "human_allow_observed": any(item.get("decision") == "allow" for item in decisions),
             "authorized_write_executed_once": len(actions_executed) == 1,
             "authority_denial_observed": any(item.get("authority") == "AuthorityContract" for item in actions_blocked),
-            "model_identity_resolved": provider != "unknown" and model_name != "unknown",
+            "model_identity_resolved": all(
+                part.strip().lower() not in ("", "unknown") for part in (provider, model_name)
+            ),
         },
         "started_at": min(timestamps) if timestamps else session.get("created_at"),
         "completed_at": max(timestamps) if timestamps else session.get("updated_at"),
